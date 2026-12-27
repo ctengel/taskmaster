@@ -122,37 +122,32 @@ def on_startup():
     create_db_and_tables()
 
 def generate_list_order(existing: list[Card], before: int = None, after: int = None) -> int:
-    """Propose a list_order for a new or existing card based on existing items in the list"""
-    # NOTE This may be overly complicated
+    """Return a position, re-spacing numbered cards in place if necessary."""
     assert not (before and after)
-    existing_orders = sorted({x.list_order for x in existing if x.list_order is not None})
-    if not existing_orders:
-        # If no existing orders, just put it in the middle
-        return int((MIN_ORDER + MAX_ORDER)/2)
-    if not before and not after:
-        # If no preference has been given, just put it at the end
-        return int((max(existing_orders) + MAX_ORDER)/2)
-    target_id = before if before else after
-    target_cards = [x for x in existing if x.card_id == target_id]
-    assert len(target_cards) == 1
-    target_card = target_cards[0]
-    target_order = target_card.list_order
-    if target_order is None:
-        # If the card we want to go before/after doesn't have an order,
-        #   just put at beginning or end
-        if before:
-            return int((min(existing_orders) + MIN_ORDER)/2)
-        return int((max(existing_orders) + MAX_ORDER)/2)
-    # Finally, if we can find our rightful place, insert appropriately,
-    #   careful to take into account we may be first or last
-    target_place = existing_orders.index(target_order)
-    if before:
-        if target_place == 0:
-            return int((MIN_ORDER + target_order)/2)
-        return int((existing_orders[target_place-1] + target_order)/2)
-    if target_place == len(existing_orders) - 1:
-        return int((MAX_ORDER + target_order)/2)
-    return int((existing_orders[target_place+1] + target_order)/2)
+    # Match get_list's stable sort so tied cards remain individually addressable.
+    ordered = sorted((c for c in existing if c.list_order is not None), key=card_list_order)
+    position = len(ordered)
+    if ordered and (before or after):
+        targets = [c for c in existing if c.card_id == (before or after)]
+        assert len(targets) == 1
+        target = targets[0]
+        if target.list_order is not None:
+            position = ordered.index(target) + (0 if before else 1)
+        elif before:
+            position = 0
+
+    lower = ordered[position - 1].list_order if position else MIN_ORDER
+    upper = ordered[position].list_order if position < len(ordered) else MAX_ORDER
+    if upper - lower > 1 and len({c.list_order for c in ordered}) == len(ordered):
+        return (lower + upper) // 2
+
+    # The gap is exhausted or there are already ties. Reserve one slot for the
+    # insertion and let the caller commit all position changes together.
+    step = (MAX_ORDER - MIN_ORDER) // (len(ordered) + 2)
+    for index, card in enumerate(ordered, start=1):
+        slot = index if index <= position else index + 1
+        card.list_order = MIN_ORDER + slot * step
+    return MIN_ORDER + (position + 1) * step
 
 def card_list_order(card: Card) -> int:
     """Given a card, return the order; safe for sorting"""
